@@ -7,6 +7,9 @@ en dit project volgt [Semantic Versioning](https://semver.org/lang/nl/).
 
 ## [Unreleased]
 
+### Opgelost
+- De actiecapsule (bewaren, Lees later, delen) in het leesscherm valt niet meer achter de zwevende tabbalk: de afstand wordt nu gemeten aan de echte bovenrand van tabbalk en mini-speler, in de artikelpager én losstaand (#236)
+
 ## [1.14.0] - 2026-11-11
 
 ### Toegevoegd
