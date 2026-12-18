@@ -85,18 +85,45 @@ struct FloatingTabBarContainer: ViewModifier {
     var onReselect: (Int) -> Void
     var onOpenNowPlaying: () -> Void
 
+    /// Gemeten bovenrand (globaal) van mini-speler + tabbalk samen (#236).
+    @State private var barTop: CGFloat? = nil
+
     func body(content: Content) -> some View {
         let playback = AudioPlaybackService.shared
         content
             .toolbar(.hidden, for: .tabBar)
-            .environment(\.miniPlayerInset, playback.showsMiniPlayer ? AppConfiguration.Podcast.miniPlayerHeight : 0)
+            .environment(\.floatingBarTop, barTop)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     MiniPlayerView(onOpen: onOpenNowPlaying)
                     FloatingTabBar(selection: $selection, onReselect: onReselect)
                 }
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: playback.showsMiniPlayer)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .global).minY
+                } action: { minY in
+                    barTop = minY
+                }
             }
+    }
+}
+
+// MARK: - Bovenrand van de zwevende balk
+
+private struct FloatingBarTopKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    /// Globale y-positie van de bovenrand van de zwevende tabbalk, inclusief een eventuele
+    /// mini-speler erboven. Schermen met eigen knoppen onderin (de actiecapsule van het
+    /// leesscherm) rekenen hiermee uit hoe ver ze moeten opschuiven. Een vaste marge klopt
+    /// niet: of de home-indicator meetelt, hangt af van of het scherm de onderste safe area
+    /// negeert (de artikelpager wel, het losse leesscherm niet) (#236).
+    /// `nil` waar geen tabbalk over het scherm ligt, zoals in een sheet.
+    var floatingBarTop: CGFloat? {
+        get { self[FloatingBarTopKey.self] }
+        set { self[FloatingBarTopKey.self] = newValue }
     }
 }
 

@@ -49,6 +49,8 @@ struct ContentView: View {
         .sheet(item: $nowPlayingItem) { item in
             NavigationStack {
                 ItemDetailView(item: item)
+                    // Geen tabbalk boven een sheet (#236).
+                    .environment(\.floatingBarTop, nil)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Sluit") { nowPlayingItem = nil }
