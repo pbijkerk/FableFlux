@@ -312,18 +312,3 @@ struct MiniPlayerView: View {
         }
     }
 }
-
-// MARK: - Ruimte voor de mini-speler
-
-private struct MiniPlayerInsetKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
-extension EnvironmentValues {
-    /// Extra hoogte die de mini-speler boven de tabbalk inneemt; schermen met eigen
-    /// knoppen onderin (de actiecapsule van het leesscherm) schuiven daarmee op.
-    var miniPlayerInset: CGFloat {
-        get { self[MiniPlayerInsetKey.self] }
-        set { self[MiniPlayerInsetKey.self] = newValue }
-    }
-}

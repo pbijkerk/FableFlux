@@ -6,8 +6,8 @@ import SafariServices
 
 struct ItemDetailView: View {
     @Environment(\.modelContext) private var modelContext
-    /// Ruimte die de podcast-mini-speler boven de tabbalk inneemt (#233).
-    @Environment(\.miniPlayerInset) private var miniPlayerInset
+    /// Bovenrand van de zwevende tabbalk + mini-speler; `nil` in een sheet (#236).
+    @Environment(\.floatingBarTop) private var floatingBarTop
     let item: FeedItem
 
     /// Of dit de pagina is die de gebruiker daadwerkelijk bekijkt. De artikelpager bouwt de
@@ -29,6 +29,9 @@ struct ItemDetailView: View {
     @AppStorage(AppConfiguration.UserDefaultsKeys.articleFontFamily) private var articleFontFamily = AppConfiguration
         .defaultArticleFontFamily
     @AppStorage(AppConfiguration.UserDefaultsKeys.showBiasIndicators) private var showBiasIndicators = true
+
+    /// Globale onderrand van dit scherm, om de actiecapsule boven de tabbalk te houden (#236).
+    @State private var ownBottom: CGFloat = 0
 
     @State private var displayHTML: String = ""
     /// Laatst opgebouwde body-inhoud (RSS of geëxtraheerd web-artikel), los van het lettertype.
@@ -80,6 +83,16 @@ struct ItemDetailView: View {
         isActive && item.isSaved
     }
 
+    /// Afstand van de actiecapsule tot de onderrand van dit scherm: net boven de zwevende
+    /// tabbalk (en mini-speler). Gemeten i.p.v. een vaste 84pt, omdat de onderrand van dit
+    /// scherm in de pager tot de schermrand loopt (home-indicator telt mee) en losstaand
+    /// niet — de vaste marge liet de capsule in de pager achter de tabbalk vallen (#236).
+    private var actionCapsuleBottomPadding: CGFloat {
+        let gap: CGFloat = 10
+        guard let floatingBarTop, ownBottom > 0 else { return 16 }
+        return max(ownBottom - floatingBarTop, 0) + gap
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -117,12 +130,18 @@ struct ItemDetailView: View {
                     contextLip
                     actionCapsule
                 }
-                // Boven de zwevende tabbalk, en boven de mini-speler als die er staat.
-                .padding(.bottom, 84 + miniPlayerInset)
+                .padding(.bottom, actionCapsuleBottomPadding)
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .global).maxY
+        } action: { maxY in
+            ownBottom = maxY
         }
         .sheet(isPresented: $showContext) {
             ArticleContextSheet(item: item, related: relatedItems)
+                // Geen tabbalk boven een sheet (#236).
+                .environment(\.floatingBarTop, nil)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
