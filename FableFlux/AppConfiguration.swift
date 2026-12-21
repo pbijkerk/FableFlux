@@ -15,6 +15,14 @@ enum AppConfiguration {
     /// Die balk zweeft over de inhoud, dus wat bovenaan begint verdwijnt er anders achter.
     static let floatingNavBarClearance = 72
 
+    /// Witruimte tussen de laatste artikelregel en de bovenrand van wat er onderin over het
+    /// leesscherm ligt (actiecapsule, mini-speler, tabbalk) (#241).
+    static let readerBottomGap: CGFloat = 16
+
+    /// Onderste scroll-inset van het leesscherm zolang de balken onderin nog niet gemeten
+    /// zijn. Ruim genoeg voor capsule + tabbalk; de gemeten waarde vervangt hem (#241).
+    static let readerBottomInsetFallback: CGFloat = 160
+
     /// Minimale tijd tussen twee automatische clusteringrondes. Geldt niet wanneer de
     /// gebruiker zelf om een refresh vraagt (pull-to-refresh).
     static let clusteringDebounce: TimeInterval = 120

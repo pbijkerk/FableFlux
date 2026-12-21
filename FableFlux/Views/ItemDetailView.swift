@@ -32,6 +32,12 @@ struct ItemDetailView: View {
 
     /// Globale onderrand van dit scherm, om de actiecapsule boven de tabbalk te houden (#236).
     @State private var ownBottom: CGFloat = 0
+    /// Globale bovenrand van wat er onderin over het artikel ligt: actiecapsule, contextlip en
+    /// de kaart "Uitgelezen", en daaronder mini-speler en tabbalk (#241).
+    @State private var bottomOverlayTop: CGFloat?
+    /// Globale onderrand van de webview. Die negeert de onderste safe area en loopt dus
+    /// onder de balken door, ook als dit scherm zelf boven de tabbalk ophoudt (#241).
+    @State private var readerBottom: CGFloat = 0
 
     @State private var displayHTML: String = ""
     /// Laatst opgebouwde body-inhoud (RSS of geëxtraheerd web-artikel), los van het lettertype.
@@ -93,6 +99,16 @@ struct ItemDetailView: View {
         return max(ownBottom - floatingBarTop, 0) + gap
     }
 
+    /// Onderste scroll-inset van de webview: alles wat onder de bovenrand van de capsule
+    /// valt, plus wat lucht. De vaste 160px onderaan de HTML was te weinig zodra de
+    /// mini-speler erbij kwam; de laatste regels bleven dan achter de balken (#241).
+    private var readerBottomInset: CGFloat {
+        guard isActive, let bottomOverlayTop, readerBottom > 0 else {
+            return AppConfiguration.readerBottomInsetFallback
+        }
+        return max(readerBottom - bottomOverlayTop, 0) + AppConfiguration.readerBottomGap
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -118,6 +134,11 @@ struct ItemDetailView: View {
                     readerLayout
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .global).maxY
+            } action: { maxY in
+                readerBottom = maxY
+            }
         }
         // Ook het artikel zelf: tot de webview zijn eerste frame tekent, toont een
         // achtergrondloze VStack de systeemstandaard in plaats van de appkleur.
@@ -129,6 +150,11 @@ struct ItemDetailView: View {
                     finishedReadingOverlay
                     contextLip
                     actionCapsule
+                }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .global).minY
+                } action: { minY in
+                    bottomOverlayTop = minY
                 }
                 .padding(.bottom, actionCapsuleBottomPadding)
             }
@@ -206,7 +232,8 @@ struct ItemDetailView: View {
                     baseURL: articleURL,
                     onLoadFullArticle: articleURL != nil ? { Task { await extractFromWeb() } } : nil,
                     onOpenURL: openInAppBrowser,
-                    onScrollProgress: { readingProgress = $0 }
+                    onScrollProgress: { readingProgress = $0 },
+                    bottomInset: readerBottomInset
                 )
             }
             .ignoresSafeArea(edges: .bottom)
@@ -243,7 +270,9 @@ struct ItemDetailView: View {
         VStack(spacing: 0) {
             VideoPlayButton(isPresented: $showingVideoPlayer, playerURL: playerURL)
                 .padding(.top, showsTopStrip ? 0 : CGFloat(AppConfiguration.floatingNavBarClearance))
-            ReaderWebView(html: descriptionHTML, baseURL: articleURL, onOpenURL: openInAppBrowser)
+            ReaderWebView(
+                html: descriptionHTML, baseURL: articleURL, onOpenURL: openInAppBrowser,
+                bottomInset: readerBottomInset)
         }
         .ignoresSafeArea(edges: .bottom)
     }
@@ -254,7 +283,9 @@ struct ItemDetailView: View {
                 .frame(height: UIScreen.main.bounds.width * 9 / 16)
                 .padding(.top, showsTopStrip ? 0 : CGFloat(AppConfiguration.floatingNavBarClearance))
             if !displayHTML.isEmpty {
-                ReaderWebView(html: displayHTML, baseURL: articleURL, onOpenURL: openInAppBrowser)
+                ReaderWebView(
+                    html: displayHTML, baseURL: articleURL, onOpenURL: openInAppBrowser,
+                    bottomInset: readerBottomInset)
             }
         }
         .ignoresSafeArea(edges: .bottom)
@@ -269,7 +300,8 @@ struct ItemDetailView: View {
                 baseURL: articleURL,
                 onLoadFullArticle: articleURL != nil ? { Task { await extractFromWeb() } } : nil,
                 onOpenURL: openInAppBrowser,
-                onScrollProgress: { readingProgress = $0 }
+                onScrollProgress: { readingProgress = $0 },
+                bottomInset: readerBottomInset
             )
             .ignoresSafeArea(edges: .bottom)
 
@@ -759,8 +791,9 @@ enum ArticleHTMLBuilder {
                 /* Bovenmarge komt van buiten: bij de reader-layout staat de webview
                    bovenaan en moet de tekst vrij van de zwevende balk beginnen; bij audio
                    en video staat er een speler boven en is die ruimte niet nodig (#63). */
-                /* Onderaan ruimte voor de actiecapsule en de tabbalk (#226). */
-                padding: \(topPadding)px 20px 160px;
+                /* De ruimte voor actiecapsule, mini-speler en tabbalk onderaan is een
+                   gemeten scroll-inset van de webview, geen vaste marge hier (#241). */
+                padding: \(topPadding)px 20px 24px;
                 /* Kolom van ±65 tekens, in `ch` zodat hij met de lettergrootte meeschaalt
                    in plaats van een vaste 680px (#226). Gemeten: `1ch` is de breedte van een
                    "0", breder dan een gemiddelde letter; 56ch geeft ±65 tekens per regel. */
@@ -1032,6 +1065,10 @@ struct ReaderWebView: UIViewRepresentable {
     var onLoadFullArticle: (() -> Void)? = nil
     var onOpenURL: ((URL) -> Void)? = nil
     var onScrollProgress: ((Double) -> Void)? = nil
+    /// Wat er onderin over de webview ligt (actiecapsule, mini-speler, tabbalk). Als
+    /// scroll-inset en niet in de HTML, zodat een andere hoogte — de mini-speler die
+    /// verschijnt — geen herlaadbeurt van het artikel kost (#241).
+    var bottomInset: CGFloat = 0
 
     func makeUIView(context: Context) -> WKWebView {
         let prefs = WKWebpagePreferences()
@@ -1057,7 +1094,14 @@ struct ReaderWebView: UIViewRepresentable {
         // WebKits wit en niet dat van de app. Een leeg document met dezelfde achtergrond
         // dekt de periode tot de echte HTML er is.
         wv.loadHTMLString(Self.leegDocument, baseURL: nil)
+        applyBottomInset(to: wv.scrollView)
         return wv
+    }
+
+    private func applyBottomInset(to scrollView: UIScrollView) {
+        guard scrollView.contentInset.bottom != bottomInset else { return }
+        scrollView.contentInset.bottom = bottomInset
+        scrollView.verticalScrollIndicatorInsets.bottom = bottomInset
     }
 
     /// Dezelfde waarden als `--bg` in `ArticleHTMLBuilder` en `Theme.background`.
@@ -1072,6 +1116,7 @@ struct ReaderWebView: UIViewRepresentable {
         """
 
     func updateUIView(_ wv: WKWebView, context: Context) {
+        applyBottomInset(to: wv.scrollView)
         guard html != context.coordinator.lastHTML else { return }
         context.coordinator.lastHTML = html
         context.coordinator.initialLoadDone = false
