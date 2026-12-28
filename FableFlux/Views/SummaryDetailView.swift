@@ -10,7 +10,7 @@ struct SummaryDetailView: View {
     private var accent: Color { Theme.brandColor(for: cluster.topicName) }
 
     @State private var showTopicPrompt = false
-    @State private var topicAlreadySaved = false
+    @State private var isFavoriteTopic = false
     @State private var savedTopic: Topic?
     @State private var opslagFout: OpslagFoutmelding?
 
@@ -34,13 +34,13 @@ struct SummaryDetailView: View {
         }
         .task {
             // Use .task so the delay is automatically cancelled if the view disappears
-            guard !topicAlreadySaved else { return }
+            guard !isFavoriteTopic else { return }
             try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled, !topicAlreadySaved else { return }
+            guard !Task.isCancelled, !isFavoriteTopic else { return }
             withAnimation { showTopicPrompt = true }
         }
         .safeAreaInset(edge: .bottom) {
-            if showTopicPrompt && !topicAlreadySaved {
+            if showTopicPrompt && !isFavoriteTopic {
                 topicPromptBanner
             }
         }
@@ -53,18 +53,18 @@ struct SummaryDetailView: View {
                 Text("\(cluster.items.count) \(cluster.items.count == 1 ? "artikel" : "artikelen")")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if topicAlreadySaved {
+                if isFavoriteTopic {
                     Label("Favoriet onderwerp", systemImage: "checkmark.seal.fill")
                         .font(.caption)
                         .foregroundStyle(.green)
                 }
             }
             Spacer()
-            if topicAlreadySaved {
+            if isFavoriteTopic {
                 Button {
-                    removeTopic()
+                    removeFavorite()
                 } label: {
-                    Label("Onderwerp verwijderen", systemImage: "heart.slash")
+                    Label("Geen favoriet meer", systemImage: "heart.slash")
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)
@@ -143,10 +143,17 @@ struct SummaryDetailView: View {
 
     private func checkIfTopicSaved() {
         savedTopic = topics.first { $0.name.lowercased() == cluster.topicName.lowercased() }
-        topicAlreadySaved = savedTopic != nil
+        // Favoriet, niet "opgeslagen": sinds #243 staat elk onderwerp van Vandaag in de opslag.
+        isFavoriteTopic = savedTopic?.isLiked == true
     }
 
     private func saveTopic() {
+        if let savedTopic {
+            savedTopic.isLiked = true
+            guard modelContext.saveOrReport("het onderwerp favoriet te maken", melding: &opslagFout) else { return }
+            isFavoriteTopic = true
+            return
+        }
         let topic = Topic(
             name: cluster.topicName,
             keywords: cluster.keywords,
@@ -155,17 +162,17 @@ struct SummaryDetailView: View {
         )
         modelContext.insert(topic)
         guard modelContext.saveOrReport("het onderwerp te bewaren", melding: &opslagFout) else { return }
-        topicAlreadySaved = true
+        isFavoriteTopic = true
         savedTopic = topic
     }
 
-    private func removeTopic() {
-        if let topic = savedTopic {
-            modelContext.delete(topic)
-            guard modelContext.saveOrReport("het onderwerp te verwijderen", melding: &opslagFout) else { return }
-            topicAlreadySaved = false
-            savedTopic = nil
-        }
+    /// Haalt alleen het favoriet weg; het onderwerp blijft in Onderwerpen beheren en dus
+    /// op Vandaag staan. Verwijderen gaat via de instellingen (#243).
+    private func removeFavorite() {
+        guard let savedTopic else { return }
+        savedTopic.isLiked = false
+        guard modelContext.saveOrReport("het favoriet te verwijderen", melding: &opslagFout) else { return }
+        isFavoriteTopic = false
     }
 }
 
