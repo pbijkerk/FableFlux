@@ -171,6 +171,8 @@ enum AppConfiguration {
         static let previewLineCount = "previewLineCount"
         static let showArticleThumbnails = "showArticleThumbnails"
         static let summaryLanguage = "summaryLanguage"
+        /// Of de standaardonderwerpen al eenmalig als `Topic` zijn aangemaakt (#243).
+        static let defaultTopicsSeeded = "defaultTopicsSeeded"
         static let feedListScale = "feedListScale"
         static let summaryLength = "summaryLength"
         static let showBiasIndicators = "showBiasIndicators"

@@ -165,7 +165,10 @@ class TopicClusteringService {
     /// (geen protocol of injectie) tot #14 een vastgelegd antwoord nodig heeft.
     private let anthropicClient = AnthropicClient()
 
-    private let defaultTopics: [(name: String, keywords: [String])] = [
+    /// De standaardonderwerpen. Sinds #243 alleen nog het zaadje voor de `Topic`-records
+    /// (`seedDefaultTopicsIfNeeded`, "Standaardonderwerpen herstellen"); het clusteren zelf
+    /// gebruikt uitsluitend wat er in Onderwerpen beheren staat.
+    static let defaultTopics: [(name: String, keywords: [String])] = [
         (
             "Artificial Intelligence",
             [
@@ -338,11 +341,13 @@ class TopicClusteringService {
             (id: $0.id, title: $0.title, rawDescription: $0.itemDescription, cachedPlain: $0.cachedPlainDescription)
         }
 
-        // Alle opgeslagen onderwerpen plus de standaardonderwerpen doen mee; een favoriet
-        // filtert de rest niet weg maar krijgt voorrang in de eindsortering (#154).
+        // Alleen de onderwerpen uit Onderwerpen beheren doen mee (#243): de instellingen
+        // zijn de enige bron voor Vandaag. De standaardonderwerpen staan daar sinds de
+        // eenmalige seed als gewone records. Een favoriet filtert de rest niet weg maar
+        // krijgt voorrang in de eindsortering (#154). `defaults: []` ontdubbelt alleen.
         let topicMap = Self.topicsForClustering(
             saved: savedTopics.map { ($0.name, $0.keywords) },
-            defaults: defaultTopics
+            defaults: []
         )
         let favoriteNames = Set(savedTopics.filter(\.isLiked).map { $0.name.lowercased() })
 
@@ -484,6 +489,45 @@ class TopicClusteringService {
             result.append(dt)
         }
         return result
+    }
+
+    // MARK: - Standaardonderwerpen als records (#243)
+
+    /// Zet de standaardonderwerpen als `Topic` in de opslag. Een bestaand onderwerp dat een
+    /// standaardonderwerp vertegenwoordigt (zelfde Engelse sleutel of Nederlandse
+    /// weergavenaam) krijgt geen kopie, maar alleen de ontbrekende standaardtrefwoorden
+    /// erbij; naam en favoriet blijven staan. Ontbrekende standaardonderwerpen komen erbij.
+    /// Gebruikt door de eenmalige seed en door "Standaardonderwerpen herstellen".
+    /// Slaat niet op; geeft het aantal nieuw aangemaakte onderwerpen.
+    @discardableResult
+    static func installDefaultTopics(context: ModelContext) throws -> Int {
+        let existing = try context.fetch(FetchDescriptor<Topic>())
+        let merged = topicsForClustering(
+            saved: existing.map { ($0.name, $0.keywords) },
+            defaults: defaultTopics
+        )
+        // `topicsForClustering` levert eerst de bestaande onderwerpen in dezelfde volgorde,
+        // daarna de standaardonderwerpen die nog niet vertegenwoordigd waren.
+        for (topic, entry) in zip(existing, merged) where topic.keywords != entry.keywords {
+            topic.keywords = entry.keywords
+        }
+        let added = merged.dropFirst(existing.count)
+        for entry in added {
+            context.insert(Topic(name: entry.name, keywords: entry.keywords))
+        }
+        return added.count
+    }
+
+    /// Eenmalig bij de start: de standaardonderwerpen naar Onderwerpen beheren (#243).
+    /// Daarna bepaalt de gebruiker welke onderwerpen er zijn; een verwijderd
+    /// standaardonderwerp komt niet vanzelf terug.
+    static func seedDefaultTopicsIfNeeded(context: ModelContext, defaults: UserDefaults = .standard) {
+        let key = AppConfiguration.UserDefaultsKeys.defaultTopicsSeeded
+        guard !defaults.bool(forKey: key) else { return }
+        guard (try? installDefaultTopics(context: context)) != nil else { return }
+        if context.saveOrLog("de standaardonderwerpen aan te maken") {
+            defaults.set(true, forKey: key)
+        }
     }
 
     /// Volgorde op Vandaag: eerst de favorieten, dan de rest; binnen elke groep het

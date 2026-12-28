@@ -173,6 +173,15 @@ final class TopicClusteringOrderTests: XCTestCase {
         }
     }
 
+    /// Voegt `extra` toe, zet daarnaast de standaardonderwerpen als records (zoals de seed bij
+    /// de start doet, #243) en levert alle onderwerpen uit de opslag.
+    private func metStandaardonderwerpen(_ extra: [Topic] = []) throws -> [Topic] {
+        let context = container.mainContext
+        for topic in extra { context.insert(topic) }
+        try TopicClusteringService.installDefaultTopics(context: context)
+        return try context.fetch(FetchDescriptor<Topic>())
+    }
+
     /// Clustert met één favoriet ("Zeppelin", één artikel) en één niet-favoriet
     /// eigen onderwerp ("Kaas", drie artikelen), plus één artikel dat alleen op een
     /// standaardonderwerp (Politics, trefwoord "election") past.
@@ -186,11 +195,10 @@ final class TopicClusteringOrderTests: XCTestCase {
         ])
         let favoriet = Topic(name: "Zeppelin", keywords: ["zeppelin"], isLiked: true)
         let gewoon = Topic(name: "Kaas", keywords: ["kaas"], isLiked: false)
-        container.mainContext.insert(favoriet)
-        container.mainContext.insert(gewoon)
+        let onderwerpen = try metStandaardonderwerpen([favoriet, gewoon])
 
         let service = TopicClusteringService()
-        let resultaat = await service.cluster(items: items, savedTopics: [favoriet, gewoon], claudeAPIKey: nil)
+        let resultaat = await service.cluster(items: items, savedTopics: onderwerpen, claudeAPIKey: nil)
         return try XCTUnwrap(resultaat)
     }
 
@@ -256,12 +264,13 @@ final class TopicClusteringOrderTests: XCTestCase {
 
     // MARK: - Nederlandse onderwerpen (#155)
 
-    /// Clustert de titels zonder opgeslagen onderwerpen, dus alleen op de standaardonderwerpen,
+    /// Clustert de titels met alleen de standaardonderwerpen (als records, #243),
     /// en levert per titel de (Engelse) sleutel van het cluster waarin hij terechtkwam.
     private func standaardonderwerp(voor titles: [String]) async throws -> [String: String] {
         let items = makeItems(titles: titles)
         let service = TopicClusteringService()
-        let resultaat = await service.cluster(items: items, savedTopics: [], claudeAPIKey: nil)
+        let resultaat = await service.cluster(
+            items: items, savedTopics: try metStandaardonderwerpen(), claudeAPIKey: nil)
         let clusters = try XCTUnwrap(resultaat)
 
         var onderwerpPerTitel: [String: String] = [:]
@@ -308,27 +317,33 @@ final class TopicClusteringOrderTests: XCTestCase {
     func testTopicNameBlijftDeEngelseSleutel() async throws {
         let items = makeItems(titles: ["Kabinet valt na stemming in de Tweede Kamer"])
         let service = TopicClusteringService()
-        let resultaat = await service.cluster(items: items, savedTopics: [], claudeAPIKey: nil)
+        let resultaat = await service.cluster(
+            items: items, savedTopics: try metStandaardonderwerpen(), claudeAPIKey: nil)
         let clusters = try XCTUnwrap(resultaat)
 
         XCTAssertEqual(clusters.map(\.topicName), ["Politics"])
     }
 
-    /// Een vóór #155 opgeslagen "Politics" heeft alleen de oude trefwoorden bewaard; bij het
-    /// clusteren horen de trefwoorden van het standaardonderwerp er toch bij.
+    /// Een vóór #155 opgeslagen "Politics" heeft alleen de oude trefwoorden bewaard; de seed
+    /// (#243) vult de standaardtrefwoorden aan in het record zelf, zonder een kopie te maken.
     func testOpgeslagenStandaardonderwerpKrijgtDeNederlandseTrefwoorden() async throws {
         let titel = "Kabinet valt na stemming in de Tweede Kamer"
         let items = makeItems(titles: [titel])
         let politiek = Topic(name: "Politics", keywords: ["election"], isLiked: true)
-        container.mainContext.insert(politiek)
+        let onderwerpen = try metStandaardonderwerpen([politiek])
 
         let service = TopicClusteringService()
-        let resultaat = await service.cluster(items: items, savedTopics: [politiek], claudeAPIKey: nil)
+        let resultaat = await service.cluster(items: items, savedTopics: onderwerpen, claudeAPIKey: nil)
         let clusters = try XCTUnwrap(resultaat)
 
         XCTAssertEqual(clusters.map(\.topicName), ["Politics"])
         XCTAssertEqual(clusters.first?.items.map(\.title), [titel])
-        XCTAssertEqual(politiek.keywords, ["election"], "Het opgeslagen onderwerp zelf verandert niet")
+        XCTAssertEqual(politiek.keywords.first, "election", "Eigen trefwoorden blijven vooraan staan")
+        XCTAssertGreaterThan(politiek.keywords.count, 1, "De standaardtrefwoorden horen erbij te komen")
+        XCTAssertTrue(politiek.isLiked, "Het favoriet blijft staan")
+        XCTAssertEqual(
+            onderwerpen.filter { $0.name.lowercased() == "politics" }.count, 1,
+            "Er hoort geen tweede Politics bij te komen")
     }
 
     /// Een eigen onderwerp met de Nederlandse weergavenaam ("Sport") vervangt het
@@ -337,10 +352,10 @@ final class TopicClusteringOrderTests: XCTestCase {
         let titel = "Ajax wint van PSV in de eredivisie"
         let items = makeItems(titles: [titel])
         let sport = Topic(name: "Sport", keywords: ["sport"], isLiked: false)
-        container.mainContext.insert(sport)
+        let onderwerpen = try metStandaardonderwerpen([sport])
 
         let service = TopicClusteringService()
-        let resultaat = await service.cluster(items: items, savedTopics: [sport], claudeAPIKey: nil)
+        let resultaat = await service.cluster(items: items, savedTopics: onderwerpen, claudeAPIKey: nil)
         let clusters = try XCTUnwrap(resultaat)
 
         XCTAssertFalse(clusters.contains { $0.topicName == "Sports" }, "Er hoort geen apart cluster Sports te zijn")
@@ -359,5 +374,67 @@ final class TopicClusteringOrderTests: XCTestCase {
 
         XCTAssertEqual(topics.map { $0.name }, ["politics", "Sports"])
         XCTAssertEqual(topics.first?.keywords, ["Election", "kaas", "kabinet"])
+    }
+
+    // MARK: - Instellingen zijn de enige bron (#243)
+
+    /// Zonder onderwerpen in de opslag doen er ook geen standaardonderwerpen meer mee.
+    func testZonderOnderwerpenGeenStandaardclusters() async throws {
+        let items = makeItems(titles: ["Kabinet valt na stemming in de Tweede Kamer"])
+        let service = TopicClusteringService()
+        let resultaat = await service.cluster(items: items, savedTopics: [], claudeAPIKey: nil)
+        let clusters = try XCTUnwrap(resultaat)
+
+        XCTAssertFalse(clusters.contains { $0.topicName == "Politics" })
+    }
+
+    /// Een verwijderd onderwerp komt niet terug op Vandaag.
+    func testVerwijderdStandaardonderwerpDoetNietMeerMee() async throws {
+        let items = makeItems(titles: ["Kabinet valt na stemming in de Tweede Kamer"])
+        let context = container.mainContext
+        let onderwerpen = try metStandaardonderwerpen()
+        let politiek = try XCTUnwrap(onderwerpen.first { $0.name == "Politics" })
+        context.delete(politiek)
+        let over = try context.fetch(FetchDescriptor<Topic>())
+
+        let service = TopicClusteringService()
+        let resultaat = await service.cluster(items: items, savedTopics: over, claudeAPIKey: nil)
+        let clusters = try XCTUnwrap(resultaat)
+
+        XCTAssertFalse(clusters.contains { $0.topicName == "Politics" })
+    }
+
+    /// De seed draait één keer; een daarna verwijderd standaardonderwerp komt niet vanzelf terug.
+    func testSeedDraaitEenmalig() throws {
+        let context = container.mainContext
+        let suite = "seedtest-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        TopicClusteringService.seedDefaultTopicsIfNeeded(context: context, defaults: defaults)
+        var topics = try context.fetch(FetchDescriptor<Topic>())
+        XCTAssertEqual(topics.count, TopicClusteringService.defaultTopics.count)
+
+        context.delete(try XCTUnwrap(topics.first))
+        try context.save()
+        TopicClusteringService.seedDefaultTopicsIfNeeded(context: context, defaults: defaults)
+        topics = try context.fetch(FetchDescriptor<Topic>())
+        XCTAssertEqual(topics.count, TopicClusteringService.defaultTopics.count - 1)
+    }
+
+    /// Herstellen herkent een eigen onderwerp met de Nederlandse naam en laat naam en
+    /// favoriet staan; alleen de ontbrekende standaardonderwerpen komen erbij.
+    func testHerstellenMaaktGeenDubbelenEnLaatNaamEnFavorietStaan() throws {
+        let context = container.mainContext
+        let politiek = Topic(name: "Politiek", keywords: ["kamer"], isLiked: true)
+        context.insert(politiek)
+
+        let toegevoegd = try TopicClusteringService.installDefaultTopics(context: context)
+        XCTAssertEqual(toegevoegd, TopicClusteringService.defaultTopics.count - 1)
+        XCTAssertEqual(politiek.name, "Politiek")
+        XCTAssertTrue(politiek.isLiked)
+
+        let nogmaals = try TopicClusteringService.installDefaultTopics(context: context)
+        XCTAssertEqual(nogmaals, 0, "Een tweede keer herstellen voegt niets toe")
     }
 }

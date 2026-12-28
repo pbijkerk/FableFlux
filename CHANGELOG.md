@@ -7,6 +7,9 @@ en dit project volgt [Semantic Versioning](https://semver.org/lang/nl/).
 
 ## [Unreleased]
 
+### Gewijzigd
+- Onderwerpen beheren is de enige bron voor Vandaag: de 8 standaardonderwerpen staan er voortaan als gewone onderwerpen in (eenmalig aangemaakt; een al opgeslagen onderwerp krijgt alleen de ontbrekende trefwoorden), met dezelfde Nederlandse namen als op Vandaag. Een verwijderd onderwerp verschijnt niet meer op Vandaag; "Standaardonderwerpen herstellen" zet ze terug. In de samenvatting gaat "Geen favoriet meer" alleen nog over het favoriet en verwijdert het onderwerp niet (#243)
+
 ### Opgelost
 - De actiecapsule (bewaren, Lees later, delen) in het leesscherm valt niet meer achter de zwevende tabbalk: de afstand wordt nu gemeten aan de echte bovenrand van tabbalk en mini-speler, in de artikelpager én losstaand (#236)
 - De onderste regels van een artikel vallen niet meer weg achter actiecapsule, mini-speler en tabbalk: de webview krijgt een gemeten onderste scroll-inset in plaats van een vaste marge van 160px, met en zonder mini-speler (#241)

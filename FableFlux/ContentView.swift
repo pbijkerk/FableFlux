@@ -70,6 +70,8 @@ struct ContentView: View {
             if phase == .active { PodcastDownloadService.shared.refreshDownloadedFromDisk() }
         }
         .task {
+            // Vóór het eerste clusteren: Vandaag haalt zijn onderwerpen uit de instellingen (#243).
+            TopicClusteringService.seedDefaultTopicsIfNeeded(context: modelContext)
             AudioPlaybackService.shared.attach(context: modelContext)
             PodcastDownloadService.shared.restore()
             PodcastDownloadService.shared.performMaintenance(context: modelContext)
@@ -186,7 +188,8 @@ struct ContentView: View {
         guard
             let result = await clusteringService.cluster(
                 items: recenteItems,
-                savedTopics: topics,
+                // Vers opgehaald: `topics` (@Query) kan direct na de seed nog leeg zijn (#243).
+                savedTopics: (try? modelContext.fetch(FetchDescriptor<Topic>())) ?? topics,
                 claudeAPIKey: apiKey.isEmpty ? nil : apiKey
             )
         else { return }

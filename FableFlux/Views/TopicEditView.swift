@@ -114,7 +114,8 @@ struct TopicEditView: View {
 
     private func loadTopic() {
         guard let topic else { return }
-        name = topic.name
+        // De naam zoals op Vandaag; bij een standaardonderwerp niet de Engelse sleutel (#243).
+        name = TopicRowView.displayName(of: topic)
         keywordsText = topic.keywords.joined(separator: ", ")
         isLiked = topic.isLiked
     }
@@ -133,7 +134,11 @@ struct TopicEditView: View {
     private func save() {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let topic {
-            topic.name = trimmedName
+            // Ongewijzigde weergavenaam: de sleutel laten staan, anders verliest een
+            // standaardonderwerp zijn vertaling en kleur (#243).
+            if trimmedName != TopicRowView.displayName(of: topic) {
+                topic.name = trimmedName
+            }
             topic.keywords = keywords
             topic.isLiked = isLiked
             topic.isUserDefined = true

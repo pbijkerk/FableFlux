@@ -6,6 +6,15 @@ struct TopicsManagementView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Topic.name) private var topics: [Topic]
 
+    /// Op de naam die de gebruiker ziet, zoals op Vandaag (#243); `topic.name` is voor een
+    /// standaardonderwerp de Engelse sleutel en zou anders een andere volgorde geven.
+    private var sortedTopics: [Topic] {
+        topics.sorted {
+            TopicRowView.displayName(of: $0).localizedCaseInsensitiveCompare(TopicRowView.displayName(of: $1))
+                == .orderedAscending
+        }
+    }
+
     @State private var showAddTopic = false
     @State private var topicToEdit: Topic?
     @State private var opslagFout: OpslagFoutmelding?
@@ -38,6 +47,10 @@ struct TopicsManagementView: View {
                     Button("Onderwerpen importeren", systemImage: "square.and.arrow.down") {
                         showImportPicker = true
                     }
+                    Divider()
+                    Button("Standaardonderwerpen herstellen", systemImage: "arrow.counterclockwise") {
+                        restoreDefaultTopics()
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -57,7 +70,7 @@ struct TopicsManagementView: View {
             handleImport(result)
         }
         .alert(
-            "Onderwerpen importeren",
+            "Onderwerpen",
             isPresented: Binding(get: { importMelding != nil }, set: { if !$0 { importMelding = nil } })
         ) {
             Button("Oké", role: .cancel) {}
@@ -65,6 +78,20 @@ struct TopicsManagementView: View {
             Text(importMelding ?? "")
         }
         .opslagFoutmelding($opslagFout)
+    }
+
+    /// Zet ontbrekende standaardonderwerpen terug en vult ontbrekende standaardtrefwoorden
+    /// aan; eigen onderwerpen, namen en favorieten blijven staan (#243).
+    private func restoreDefaultTopics() {
+        guard let added = try? TopicClusteringService.installDefaultTopics(context: modelContext) else {
+            importMelding = "De standaardonderwerpen konden niet worden hersteld."
+            return
+        }
+        guard modelContext.saveOrReport("de standaardonderwerpen te herstellen", melding: &opslagFout) else { return }
+        importMelding =
+            added == 0
+            ? "Alle standaardonderwerpen stonden er al; ontbrekende trefwoorden zijn aangevuld."
+            : "\(added) standaardonderwerp\(added == 1 ? "" : "en") hersteld."
     }
 
     private func handleImport(_ result: Result<[URL], Error>) {
@@ -92,20 +119,21 @@ struct TopicsManagementView: View {
             Text("Nog geen onderwerpen")
                 .font(.title2.bold())
             Text(
-                "Onderwerpen die je in samenvattingen als favoriet markeert, verschijnen hier. Je kunt ook zelf onderwerpen toevoegen."
+                "Vandaag maakt alleen samenvattingen voor de onderwerpen in deze lijst. Voeg een onderwerp toe of zet de standaardonderwerpen terug."
             )
             .multilineTextAlignment(.center)
             .foregroundStyle(.secondary)
             .padding(.horizontal)
             Button("Onderwerp toevoegen") { showAddTopic = true }
                 .buttonStyle(.borderedProminent)
+            Button("Standaardonderwerpen herstellen") { restoreDefaultTopics() }
         }
         .padding()
     }
 
     private var topicList: some View {
         List {
-            ForEach(topics) { topic in
+            ForEach(sortedTopics) { topic in
                 TopicRowView(topic: topic)
                     .contentShape(Rectangle())
                     .onTapGesture { topicToEdit = topic }
@@ -136,10 +164,15 @@ struct TopicsManagementView: View {
 struct TopicRowView: View {
     let topic: Topic
 
+    /// Dezelfde naam als op Vandaag: een standaardonderwerp in de samenvattingstaal (#243).
+    static func displayName(of topic: Topic) -> String {
+        TopicCluster.displayName(for: topic.name, language: TopicCluster.currentSummaryLanguage)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(topic.name)
+                Text(Self.displayName(of: topic))
                     .font(.headline)
                 if topic.isLiked {
                     Image(systemName: "heart.fill")
