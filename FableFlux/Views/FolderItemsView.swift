@@ -12,16 +12,20 @@ struct FolderItemsView: View {
 
     var body: some View {
         FolderItemsContent(
-            folder: folder, feedIDs: folder.feeds.map(\.id), hideRead: hideReadArticles
+            title: folder.name, markerScope: ReadingMarkerStore.folderScope(folder.id),
+            feedIDs: folder.feeds.map(\.id), hideRead: hideReadArticles
         )
     }
 }
 
 /// Haalt de artikelen met één query op in plaats van `folder.feeds.flatMap { $0.items }`
 /// (#136), wat bij elke hertekening alle artikelen van de map afzonderlijk laadde.
-private struct FolderItemsContent: View {
+struct FolderItemsContent: View {
     @Environment(\.modelContext) private var modelContext
-    let folder: FeedFolder
+    let title: String
+    let markerScope: String
+    let previousMarkerScope: String?
+    let scrollToTop: Int
     @Query private var sortedItems: [FeedItem]
 
     @State private var viewMode: ViewMode = .timeline
@@ -33,17 +37,25 @@ private struct FolderItemsContent: View {
 
     enum ViewMode { case timeline, events }
 
-    init(folder: FeedFolder, feedIDs: [UUID], hideRead: Bool) {
-        self.folder = folder
+    init(
+        title: String, markerScope: String, previousMarkerScope: String? = nil, feedIDs: [UUID], hideRead: Bool,
+        scrollToTop: Int = 0
+    ) {
+        self.title = title
+        self.previousMarkerScope = previousMarkerScope
+        self.markerScope = markerScope
+        self.scrollToTop = scrollToTop
         _sortedItems = Query(ArticleFilter.descriptor(hideRead: hideRead, feedIDs: feedIDs))
     }
 
     var body: some View {
-        Group {
-            if viewMode == .timeline {
-                timelineList
-            } else {
-                eventsView
+        ScrollViewReader { proxy in
+            Group {
+                if viewMode == .timeline { timelineList } else { eventsView }
+            }
+            .onChange(of: scrollToTop) {
+                let first = viewMode == .timeline ? sortedItems.first?.id : eventClusters.first?.id
+                if let first { withAnimation { proxy.scrollTo(first, anchor: .top) } }
             }
         }
         .listStyle(.plain)
@@ -52,16 +64,16 @@ private struct FolderItemsContent: View {
         .navigationDestination(item: $geopend) { artikel in
             VastgelegdeArtikelPagina(id: artikel.id, items: artikel.lijst)
         }
-        .navigationTitle(folder.name)
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Picker("Weergave", selection: $viewMode) {
-                    Image(systemName: "list.bullet").tag(ViewMode.timeline)
-                    Image(systemName: "square.3.layers.3d").tag(ViewMode.events)
+                    Image(systemName: "list.bullet").accessibilityLabel("Tijdlijn").tag(ViewMode.timeline)
+                    Image(systemName: "square.3.layers.3d").accessibilityLabel("Gebeurtenissen").tag(ViewMode.events)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 80)
+                .frame(minWidth: 96, minHeight: 44)
             }
         }
         .task(id: viewMode) {
@@ -72,10 +84,9 @@ private struct FolderItemsContent: View {
 
     // MARK: - Timeline
 
-    private var markerScope: String { ReadingMarkerStore.folderScope(folder.id) }
-
     private var timelineList: some View {
-        let marker = ReadingMarkerStore.standard.marker(for: markerScope)
+        let store = ReadingMarkerStore.standard
+        let marker = store.marker(for: markerScope) ?? previousMarkerScope.flatMap { store.marker(for: $0) }
         let dividerIndex = ReadingMarker.dividerIndex(dates: sortedItems.map(\.effectiveDate), marker: marker)
         return List {
             ForEach(Array(sortedItems.enumerated()), id: \.element.id) { index, item in
@@ -85,6 +96,12 @@ private struct FolderItemsContent: View {
                     isOlder: dividerIndex.map { index >= $0 } ?? false
                 )
                 .onAppear { ReadingMarkerStore.standard.noteSeen(item.effectiveDate, in: markerScope) }
+            }
+        }
+        .overlay {
+            if sortedItems.isEmpty {
+                ContentUnavailableView("Geen artikelen in deze map", systemImage: "folder")
+                    .allowsHitTesting(false)
             }
         }
         .overlay(alignment: .bottom) {
@@ -138,6 +155,7 @@ private struct FolderItemsContent: View {
                                 }
                             }
                         }
+                        .id(cluster.id)
                         .listRowInsets(EdgeInsets())
                         .textCase(nil)
                     }

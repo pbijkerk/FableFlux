@@ -187,7 +187,23 @@ enum AppConfiguration {
         static let podcastAllowsCellular = "podcastAllowsCellular"
         /// Gekozen afspeelsnelheid voor podcasts (#233).
         static let podcastPlaybackRate = "podcastPlaybackRate"
+        /// Gekozen schil (`InterfaceMode`, rawValue): Klassiek of Leesregister.
+        static let interfaceMode = "interfaceMode"
     }
+
+    // MARK: - Tabs
+
+    /// Stabiele tab-ID's per bestemming, gelijk in beide schillen. Alleen volgorde, label en
+    /// starttab verschillen; selectie, terugtikken en navigatiestacks hangen aan deze ID's.
+    enum TabID {
+        static let vandaag = 0
+        /// Artikelen in Klassiek, Feeds in Leesregister.
+        static let artikelen = 1
+        static let later = 2
+    }
+
+    /// Zonder keuze blijft de bestaande schil actief; Leesregister is opt-in.
+    static let defaultInterfaceMode = InterfaceMode.klassiek.rawValue
 
     // MARK: - Summary length
 
@@ -280,4 +296,57 @@ enum AppConfiguration {
             static let audio = "audio"
         }
     }
+}
+
+// MARK: - Weergavevoorkeur
+
+/// Lokale keuze tussen de bestaande schil en het Leesregister (invoeringsplan, stap 2).
+/// Bepaalt alleen presentatievolgorde, labels en starttab van de tabbalk; de tab-ID's
+/// (`AppConfiguration.TabID`) en alle onderliggende schermen blijven gelijk.
+enum InterfaceMode: String, CaseIterable, Identifiable {
+    case klassiek
+    case leesregister
+
+    /// Een ontbrekende of onbekende waarde valt terug op Klassiek.
+    init(storedValue: String?) {
+        self = storedValue.flatMap(InterfaceMode.init(rawValue:)) ?? .klassiek
+    }
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .klassiek: return "Klassiek"
+        case .leesregister: return "Leesregister"
+        }
+    }
+
+    /// Tab-ID's in de volgorde waarin de tabbalk ze toont.
+    var tabOrder: [Int] {
+        typealias Tab = AppConfiguration.TabID
+        switch self {
+        case .klassiek: return [Tab.vandaag, Tab.artikelen, Tab.later]
+        case .leesregister: return [Tab.artikelen, Tab.later, Tab.vandaag]
+        }
+    }
+
+    /// Tab waarop de app start: Vandaag in Klassiek, Feeds in Leesregister.
+    var initialTab: Int {
+        switch self {
+        case .klassiek: return AppConfiguration.TabID.vandaag
+        case .leesregister: return AppConfiguration.TabID.artikelen
+        }
+    }
+
+    func title(forTab id: Int) -> String {
+        switch id {
+        case AppConfiguration.TabID.vandaag: return "Vandaag"
+        case AppConfiguration.TabID.artikelen: return self == .leesregister ? "Feeds" : "Artikelen"
+        default: return "Later"
+        }
+    }
+
+    /// De tab na een wissel of herstel: een bestaande tab blijft staan, een onbekende ID
+    /// valt terug op de starttab van deze schil.
+    func resolvedTab(_ id: Int) -> Int { tabOrder.contains(id) ? id : initialTab }
 }
