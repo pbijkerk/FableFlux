@@ -202,6 +202,400 @@ struct AllArticlesView: View {
     }
 }
 
+enum LeesregisterGroup: Hashable {
+    case all
+    case folder(UUID)
+    case unfiled
+
+    var storageKey: String {
+        switch self {
+        case .all: ""
+        case .folder(let id): id.uuidString
+        case .unfiled: "overig"
+        }
+    }
+
+    var archiveMarkerScope: String {
+        switch self {
+        case .folder(let id): "register:archive:\(id.uuidString)"
+        case .unfiled: "register:archive:overig"
+        case .all: ReadingMarkerStore.allArticlesScope(folderID: nil)
+        }
+    }
+
+    var previousMarkerScope: String? {
+        guard case .folder(let id) = self else { return nil }
+        return ReadingMarkerStore.folderScope(id)
+    }
+
+    static func ordered(folders: [UUID], hasUnfiled: Bool) -> [Self] {
+        [.all] + folders.map(Self.folder) + (hasUnfiled ? [.unfiled] : [])
+    }
+
+    static func restore(_ key: String, folders: [UUID], hasUnfiled: Bool) -> Self {
+        if key == Self.unfiled.storageKey, hasUnfiled { return .unfiled }
+        if let id = UUID(uuidString: key), folders.contains(id) { return .folder(id) }
+        return .all
+    }
+}
+
+struct LeesregisterSelection: Equatable {
+    var group: LeesregisterGroup
+    var feedID: UUID? = nil
+
+    func validated(in membership: [UUID: LeesregisterGroup]) -> Self {
+        guard let feedID, membership[feedID] == group else { return Self(group: group) }
+        return self
+    }
+}
+
+// MARK: - Leesregister-scherm
+
+/// Eén navigatiestack voor het register en de bestaande artikel- en beheerschermen.
+struct LeesregisterView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \FeedFolder.sortOrder) private var folders: [FeedFolder]
+    @Query(sort: \Feed.title) private var feeds: [Feed]
+    // Klassiek houdt zijn eigen compacte mapfilter. Alleen de map, nooit de bron, wordt hersteld.
+    @AppStorage("leesregister.lastGroup") private var storedGroup = ""
+    @AppStorage(AppConfiguration.UserDefaultsKeys.hideReadArticles) private var hideRead = false
+    @AppStorage(AppConfiguration.UserDefaultsKeys.articleLoadLimit) private var maximum = AppConfiguration
+        .defaultArticleLoadLimit
+    @State private var feedID: UUID?
+    @State private var chipReselect = 0
+    @State private var sheet: RegisterSheet?
+    @State private var management = false
+
+    let refreshService: FeedRefreshService
+    let scrollToTopTrigger: Int
+    let onRefreshComplete: () async -> Void
+
+    init(refreshService: FeedRefreshService, scrollToTopTrigger: Int = 0, onRefreshComplete: @escaping () async -> Void)
+    {
+        self.refreshService = refreshService
+        self.scrollToTopTrigger = scrollToTopTrigger
+        self.onRefreshComplete = onRefreshComplete
+    }
+
+    private enum RegisterSheet: Int, Identifiable {
+        case directory, settings, addFeed, importOPML, compact
+        var id: Self { self }
+    }
+
+    var body: some View {
+        let index = RegisterIndex(folders: folders, feeds: feeds)
+        let group = LeesregisterGroup.restore(storedGroup, folders: folders.map(\.id), hasUnfiled: index.hasUnfiled)
+        let selection = LeesregisterSelection(group: group, feedID: feedID).validated(in: index.membership)
+        NavigationStack {
+            VStack(spacing: 0) {
+                registerBar(index, selection)
+                timeline(index, selection)
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle(index.title(for: selection))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Section("Beheer en instellingen") {
+                            Button("Feeds beheren", systemImage: "folder") { management = true }
+                            Button("Instellingen", systemImage: "gearshape") { sheet = .settings }
+                        }
+                        Button("Feed toevoegen", systemImage: "plus") { sheet = .addFeed }
+                        Button("OPML importeren", systemImage: "square.and.arrow.down") { sheet = .importOPML }
+                        Divider()
+                        Button("Compacte selectie", systemImage: "line.3.horizontal.decrease.circle") {
+                            sheet = .compact
+                        }
+                        Toggle("Gelezen verbergen", isOn: $hideRead)
+                        if selection.feedID == nil {
+                            Button("Vernieuwen", systemImage: "arrow.clockwise") { Task { await refresh() } }
+                                .disabled(refreshService.isRefreshing)
+                        }
+                    } label: {
+                        Text("Beheer").accessibilityLabel("Beheer en instellingen")
+                    }
+                }
+                if refreshService.isRefreshing {
+                    ToolbarItem(placement: .topBarTrailing) { ProgressView().accessibilityLabel("Feeds vernieuwen") }
+                }
+            }
+            .navigationDestination(isPresented: $management) {
+                FeedListView(refreshService: refreshService, onRefreshComplete: onRefreshComplete)
+            }
+        }
+        .sheet(item: $sheet) { route in
+            switch route {
+            case .directory: directory(index, selection)
+            case .settings: SettingsView()
+            case .addFeed:
+                AddFeedView(refreshService: refreshService) { Task { await onRefreshComplete() } }
+            case .importOPML:
+                OPMLImportView(refreshService: refreshService) { Task { await onRefreshComplete() } }
+            case .compact:
+                // Eigen presentatie, geen stack in een stack. Deze route blijft exact de klassieke filter gebruiken.
+                AllArticlesView(refreshService: refreshService, onRefreshComplete: onRefreshComplete)
+                    .safeAreaInset(edge: .bottom) {
+                        Button("Sluit compacte selectie") { sheet = nil }.frame(minHeight: 44)
+                    }
+                    .environment(\.floatingBarTop, nil)
+            }
+        }
+        .onChange(of: selection, initial: true) { _, valid in
+            if storedGroup != valid.group.storageKey { storedGroup = valid.group.storageKey }
+            if feedID != valid.feedID { feedID = valid.feedID }
+        }
+    }
+
+    @ViewBuilder
+    private func timeline(_ index: RegisterIndex, _ selection: LeesregisterSelection) -> some View {
+        let trigger = scrollToTopTrigger + chipReselect
+        if let id = selection.feedID, let feed = index.sources[selection.group]?.first(where: { $0.id == id }) {
+            FeedItemsView(
+                feed: feed, refreshService: refreshService, scrollToTop: trigger, onRefreshComplete: onRefreshComplete
+            )
+            .id(id)
+        } else if selection.group == .all {
+            RegisterAllTimeline(hideRead: hideRead, maximum: maximum, scrollToTop: trigger, onRefresh: refresh) {
+                if feeds.isEmpty {
+                    ScrollView {
+                        ContentUnavailableView {
+                            Label("Nog geen feeds", systemImage: "newspaper")
+                        } description: {
+                            Text("Voeg een feed toe of importeer je bestaande abonnementen.")
+                        } actions: {
+                            Button("Feed toevoegen") { sheet = .addFeed }.buttonStyle(.borderedProminent)
+                            Button("OPML importeren") { sheet = .importOPML }.buttonStyle(.bordered)
+                        }
+                    }
+                } else {
+                    ContentUnavailableView(
+                        "Geen artikelen", systemImage: "newspaper",
+                        description: Text(
+                            hideRead ? "Er zijn geen ongelezen artikelen." : "Vernieuw om artikelen op te halen.")
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
+        } else {
+            FolderItemsContent(
+                title: index.title(for: selection), markerScope: selection.group.archiveMarkerScope,
+                previousMarkerScope: selection.group.previousMarkerScope,
+                feedIDs: index.sources[selection.group, default: []].map(\.id), hideRead: hideRead, scrollToTop: trigger
+            )
+            .id(selection.group)
+            .refreshable { await refresh() }
+        }
+    }
+
+    private func refresh() async {
+        await refreshService.refreshAll(feeds: feeds, context: modelContext)
+        await onRefreshComplete()
+    }
+
+    private func choose(_ next: LeesregisterSelection, from current: LeesregisterSelection) {
+        if next == current { chipReselect += 1 }
+        feedID = next.feedID
+        storedGroup = next.group.storageKey
+        sheet = nil
+    }
+
+    private func registerBar(_ index: RegisterIndex, _ selection: LeesregisterSelection) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                sheet = .directory
+            } label: {
+                Label("Inhoudsopgave", systemImage: "list.number")
+                    .font(.headline).frame(minHeight: 44)
+            }
+            .padding(.horizontal)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(index.entries, id: \.group) { entry in
+                            let active = selection.group == entry.group
+                            Button {
+                                choose(.init(group: entry.group), from: selection)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if active { Image(systemName: "checkmark").accessibilityHidden(true) }
+                                    Text(entry.name)
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 12).frame(minHeight: 44)
+                                .background(entry.color.opacity(active ? 0.24 : 0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                            .id(entry.group)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                .onChange(of: selection.group, initial: true) { _, group in proxy.scrollTo(group, anchor: .center) }
+            }
+            if !index.sources[selection.group, default: []].isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        sourceButton("Alle bronnen", id: nil, selection: selection)
+                        ForEach(index.sources[selection.group, default: []]) { feed in
+                            sourceButton(feed.title, id: feed.id, selection: selection)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                .accessibilityLabel("Bronfilter")
+            }
+        }
+        .padding(.bottom, 6)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(.thinMaterial)
+    }
+
+    private func sourceButton(_ title: String, id: UUID?, selection: LeesregisterSelection) -> some View {
+        let active = selection.feedID == id
+        return Button {
+            choose(.init(group: selection.group, feedID: id), from: selection)
+        } label: {
+            HStack(spacing: 4) {
+                if active { Image(systemName: "checkmark").accessibilityHidden(true) }
+                Text(title)
+            }
+            .font(.subheadline).padding(.horizontal, 8).frame(minHeight: 44)
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func directory(_ index: RegisterIndex, _ selection: LeesregisterSelection) -> some View {
+        NavigationStack {
+            List {
+                ForEach(Array(index.entries.enumerated()), id: \.element.group) { number, entry in
+                    Section {
+                        directoryButton(entry.name, selected: selection == .init(group: entry.group)) {
+                            choose(.init(group: entry.group), from: selection)
+                        } icon: {
+                            Text("\(number + 1)").monospacedDigit().fontWeight(.bold)
+                                .padding(7).background(entry.color.opacity(0.2), in: Circle())
+                        }
+                        ForEach(index.sources[entry.group, default: []]) { feed in
+                            directoryButton(feed.title, selected: selection.feedID == feed.id) {
+                                choose(.init(group: entry.group, feedID: feed.id), from: selection)
+                            } icon: {
+                                Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(.secondary)
+                            }
+                            .padding(.leading, 16)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Inhoudsopgave")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Sluit") { sheet = nil } } }
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    private func directoryButton<Icon: View>(
+        _ title: String, selected: Bool, action: @escaping () -> Void,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        Button(action: action) {
+            HStack {
+                icon()
+                Text(title).multilineTextAlignment(.leading)
+                Spacer()
+                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
+            .foregroundStyle(.primary).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// De twee ingangen gebruiken exact dezelfde volgorde en dezelfde indeling. Geen artikelrelaties laden.
+private struct RegisterIndex {
+    struct Entry {
+        let group: LeesregisterGroup
+        let name: String
+        var color: Color { group == .all ? .accentColor : Theme.brandColor(for: group.storageKey) }
+    }
+    let entries: [Entry]
+    let sources: [LeesregisterGroup: [Feed]]
+    let membership: [UUID: LeesregisterGroup]
+    var hasUnfiled: Bool { sources[.unfiled] != nil }
+
+    init(folders: [FeedFolder], feeds: [Feed]) {
+        var sources: [LeesregisterGroup: [Feed]] = [:]
+        var membership: [UUID: LeesregisterGroup] = [:]
+        for feed in feeds {
+            let group = feed.folder.map { LeesregisterGroup.folder($0.id) } ?? .unfiled
+            sources[group, default: []].append(feed)
+            membership[feed.id] = group
+        }
+        self.sources = sources
+        self.membership = membership
+        let names = Dictionary(folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        entries = LeesregisterGroup.ordered(folders: folders.map(\.id), hasUnfiled: sources[.unfiled] != nil).map {
+            group in
+            let name: String =
+                switch group {
+                case .all: "Alle"
+                case .unfiled: "Overig"
+                case .folder(let id): names[id] ?? "Map"
+                }
+            return Entry(group: group, name: name)
+        }
+    }
+
+    func title(for selection: LeesregisterSelection) -> String {
+        if let id = selection.feedID, let feed = sources[selection.group]?.first(where: { $0.id == id }) {
+            return feed.title
+        }
+        if selection.group == .all { return "Feeds" }
+        return entries.first { $0.group == selection.group }?.name ?? "Feeds"
+    }
+}
+
+private struct RegisterAllTimeline<Empty: View>: View {
+    let hideRead: Bool
+    let maximum: Int
+    let scrollToTop: Int
+    let onRefresh: () async -> Void
+    let emptyState: () -> Empty
+    @State private var limit = AppConfiguration.articlePageSize
+
+    init(
+        hideRead: Bool, maximum: Int, scrollToTop: Int, onRefresh: @escaping () async -> Void,
+        @ViewBuilder emptyState: @escaping () -> Empty
+    ) {
+        self.hideRead = hideRead
+        self.maximum = maximum
+        self.scrollToTop = scrollToTop
+        self.onRefresh = onRefresh
+        self.emptyState = emptyState
+    }
+
+    var body: some View {
+        ArticleListView(
+            hideRead: hideRead, feedIDs: nil, limit: min(limit, maximum), maximum: maximum,
+            scrollToTop: scrollToTop, markerScope: ReadingMarkerStore.allArticlesScope(folderID: nil),
+            onReachEnd: {
+                limit = ArticleFilter.nextLimit(
+                    after: limit, pageSize: AppConfiguration.articlePageSize, maximum: maximum)
+            },
+            onRefresh: onRefresh, emptyState: emptyState
+        )
+        .onChange(of: hideRead) { limit = AppConfiguration.articlePageSize }
+        .onChange(of: maximum) { old, new in
+            limit =
+                limit >= old && new > old
+                ? ArticleFilter.nextLimit(after: limit, pageSize: AppConfiguration.articlePageSize, maximum: new)
+                : min(limit, new)
+        }
+    }
+}
+
 /// De artikelenlijst zelf, met een `@Query` die het filteren aan SQLite overlaat.
 ///
 /// Waarom dit een eigen view is: `@Query` krijgt zijn predicaat bij initialisatie, en

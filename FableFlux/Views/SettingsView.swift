@@ -43,6 +43,8 @@ struct SettingsView: View {
     @AppStorage(AppConfiguration.UserDefaultsKeys.readLaterDays)
     private var readLaterDays = AppConfiguration.defaultReadLaterDays
 
+    @AppStorage(AppConfiguration.UserDefaultsKeys.interfaceMode)
+    private var interfaceMode = AppConfiguration.defaultInterfaceMode
     @AppStorage(AppConfiguration.UserDefaultsKeys.hideReadArticles) private var hideReadArticles = false
     @AppStorage(AppConfiguration.UserDefaultsKeys.feedCountMode) private var feedCountMode = "total"
     @AppStorage(AppConfiguration.UserDefaultsKeys.previewLineCount) private var previewLineCount = 2
@@ -304,6 +306,9 @@ struct SettingsView: View {
 
     private var weergaveSection: some View {
         Section {
+            Picker("Indeling", selection: $interfaceMode) {
+                ForEach(InterfaceMode.allCases) { Text($0.label).tag($0.rawValue) }
+            }
             Toggle("Verberg gelezen artikelen", isOn: $hideReadArticles)
             Picker("Lijstweergave", selection: $articleListStyle) {
                 ForEach(ArticleListStyle.allCases) { Text($0.label).tag($0.rawValue) }
@@ -328,6 +333,11 @@ struct SettingsView: View {
             Text("Weergave")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
+                if InterfaceMode(storedValue: interfaceMode) == .leesregister {
+                    Text(
+                        "Leesregister is een proefweergave: Feeds staat vooraan, Vandaag achteraan. Terug naar Klassiek kan altijd; je instellingen blijven behouden."
+                    )
+                }
                 if imageLoadPolicy == ImageLoadPolicy.wifiOnly.rawValue, showArticleThumbnails {
                     Text(
                         "Op mobiel netwerk worden geen nieuwe afbeeldingen geladen; eerder geladen afbeeldingen blijven zichtbaar."

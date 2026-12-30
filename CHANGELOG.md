@@ -7,6 +7,9 @@ en dit project volgt [Semantic Versioning](https://semver.org/lang/nl/).
 
 ## [Unreleased]
 
+### Toegevoegd
+- Optionele weergave Leesregister: vanuit Feeds wisselen tussen gekleurde maptabs en de inhoudsopgave van bronnen. Klassiek blijft de standaard tijdens de proef.
+
 ### Gewijzigd
 - Onderwerpen beheren is de enige bron voor Vandaag: de 8 standaardonderwerpen staan er voortaan als gewone onderwerpen in (eenmalig aangemaakt; een al opgeslagen onderwerp krijgt alleen de ontbrekende trefwoorden), met dezelfde Nederlandse namen als op Vandaag. Een verwijderd onderwerp verschijnt niet meer op Vandaag; "Standaardonderwerpen herstellen" zet ze terug. In de samenvatting gaat "Geen favoriet meer" alleen nog over het favoriet en verwijdert het onderwerp niet (#243)
 

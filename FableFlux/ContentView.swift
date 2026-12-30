@@ -11,7 +11,13 @@ struct ContentView: View {
     @State private var clusteringService = TopicClusteringService()
 
     @State private var clusters: [TopicCluster] = []
-    @State private var selectedTab = 0
+    /// Gekozen schil (`InterfaceMode`); Klassiek tenzij de gebruiker Leesregister kiest.
+    @AppStorage(AppConfiguration.UserDefaultsKeys.interfaceMode)
+    private var interfaceModeRaw = AppConfiguration.defaultInterfaceMode
+    /// Start op de starttab van de opgeslagen schil: Vandaag (Klassiek) of Feeds (Leesregister).
+    @State private var selectedTab = InterfaceMode(
+        storedValue: UserDefaults.standard.string(forKey: AppConfiguration.UserDefaultsKeys.interfaceMode)
+    ).initialTab
     /// Telt op bij een herhaalde tik op de tab Artikelen; de lijst scrolt dan naar boven.
     @State private var articlesScrollToTop = 0
     @State private var lastClusteredAt: Date? = nil
@@ -27,25 +33,27 @@ struct ContentView: View {
                 isLoading: clusteringService.isClustering || refreshService.isRefreshing,
                 onRefresh: { await refreshAndCluster(force: true) }
             )
-            .tag(0)
+            .tag(AppConfiguration.TabID.vandaag)
 
-            AllArticlesView(
-                refreshService: refreshService,
-                scrollToTopTrigger: articlesScrollToTop,
-                onRefreshComplete: { await regenerateSummaries() }
-            )
-            .tag(1)
+            articlesTab
+                .tag(AppConfiguration.TabID.artikelen)
 
             LaterView()
-                .tag(2)
+                .tag(AppConfiguration.TabID.later)
         }
         .floatingTabBar(
             selection: $selectedTab,
+            tabs: appTabs(for: interfaceMode),
             onReselect: { tab in
-                if tab == 1 { articlesScrollToTop += 1 }
+                if tab == AppConfiguration.TabID.artikelen { articlesScrollToTop += 1 }
             },
             onOpenNowPlaying: openNowPlaying
         )
+        // Wisselen van schil laat de gekozen bestemming staan (de tab-ID's zijn gelijk);
+        // alleen een onbekende tab valt terug op de starttab van de nieuwe schil.
+        .onChange(of: interfaceModeRaw) {
+            selectedTab = interfaceMode.resolvedTab(selectedTab)
+        }
         .sheet(item: $nowPlayingItem) { item in
             NavigationStack {
                 ItemDetailView(item: item)
@@ -93,6 +101,28 @@ struct ContentView: View {
                 title: Text(melding.titel),
                 message: Text(melding.bericht),
                 dismissButton: .default(Text("Oké"))
+            )
+        }
+    }
+
+    private var interfaceMode: InterfaceMode { InterfaceMode(storedValue: interfaceModeRaw) }
+
+    /// Tab 1: de bestaande artikelstroom (Klassiek) of het Leesregister (Feeds). Beide krijgen
+    /// dezelfde verversservice, naar-boven-trigger en samenvattingsronde.
+    @ViewBuilder
+    private var articlesTab: some View {
+        switch interfaceMode {
+        case .klassiek:
+            AllArticlesView(
+                refreshService: refreshService,
+                scrollToTopTrigger: articlesScrollToTop,
+                onRefreshComplete: { await regenerateSummaries() }
+            )
+        case .leesregister:
+            LeesregisterView(
+                refreshService: refreshService,
+                scrollToTopTrigger: articlesScrollToTop,
+                onRefreshComplete: { await regenerateSummaries() }
             )
         }
     }

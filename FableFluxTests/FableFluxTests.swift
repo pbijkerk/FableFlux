@@ -386,3 +386,54 @@ final class MastodonLinkCardTests: XCTestCase {
         XCTAssertTrue(item.itemDescription?.contains("class=\"link-card\"") == true)
     }
 }
+
+// MARK: - Weergavevoorkeur Klassiek / Leesregister
+
+/// De opt-in schil uit het invoeringsplan (stap 2): één lokale voorkeur bepaalt de
+/// presentatievolgorde, de labels en de starttab; de tab-ID's blijven per bestemming gelijk
+/// (Vandaag 0, Artikelen/Feeds 1, Later 2), zodat selectie, terugtikken en lifecycle
+/// niet van de gekozen schil afhangen.
+final class InterfaceModeTests: XCTestCase {
+
+    func testStandaardEnOnbekendeVoorkeurBlijvenKlassiek() {
+        XCTAssertEqual(AppConfiguration.defaultInterfaceMode, InterfaceMode.klassiek.rawValue)
+        XCTAssertEqual(InterfaceMode(storedValue: nil), .klassiek)
+        XCTAssertEqual(InterfaceMode(storedValue: ""), .klassiek)
+        XCTAssertEqual(InterfaceMode(storedValue: "Leesregister-v2"), .klassiek)
+        XCTAssertEqual(InterfaceMode(storedValue: InterfaceMode.leesregister.rawValue), .leesregister)
+    }
+
+    func testKlassiekHoudtBestaandeTabbalkEnStartOpVandaag() {
+        let tabs = appTabs(for: .klassiek)
+        XCTAssertEqual(tabs.map(\.id), [0, 1, 2])
+        XCTAssertEqual(tabs.map(\.title), ["Vandaag", "Artikelen", "Later"])
+        XCTAssertEqual(tabs.map(\.icon), ["newspaper", "list.bullet.rectangle", "clock"])
+        XCTAssertEqual(InterfaceMode.klassiek.initialTab, AppConfiguration.TabID.vandaag)
+    }
+
+    func testLeesregisterToontFeedsLaterVandaagEnStartOpFeeds() {
+        let tabs = appTabs(for: .leesregister)
+        XCTAssertEqual(tabs.map(\.id), [1, 2, 0])
+        XCTAssertEqual(tabs.map(\.title), ["Feeds", "Later", "Vandaag"])
+        XCTAssertEqual(InterfaceMode.leesregister.initialTab, AppConfiguration.TabID.artikelen)
+    }
+
+    func testTabIDsZijnPerBestemmingGelijkInBeideSchillen() {
+        for mode in InterfaceMode.allCases {
+            let titlePerID = Dictionary(uniqueKeysWithValues: appTabs(for: mode).map { ($0.id, $0.title) })
+            XCTAssertEqual(Set(titlePerID.keys), [0, 1, 2], "\(mode)")
+            XCTAssertEqual(titlePerID[AppConfiguration.TabID.vandaag], "Vandaag", "\(mode)")
+            XCTAssertEqual(titlePerID[AppConfiguration.TabID.later], "Later", "\(mode)")
+        }
+    }
+
+    func testWisselBehoudtGeldigeTabEnValtAndersTerugOpStarttab() {
+        for mode in InterfaceMode.allCases {
+            for tab in [0, 1, 2] {
+                XCTAssertEqual(mode.resolvedTab(tab), tab, "\(mode) moet tab \(tab) behouden")
+            }
+            XCTAssertEqual(mode.resolvedTab(3), mode.initialTab)
+            XCTAssertEqual(mode.resolvedTab(-1), mode.initialTab)
+        }
+    }
+}

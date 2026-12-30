@@ -8,11 +8,19 @@ struct FloatingTab: Identifiable {
     let title: String
 }
 
-let appTabs: [FloatingTab] = [
-    FloatingTab(id: 0, icon: "newspaper", title: "Vandaag"),
-    FloatingTab(id: 1, icon: "list.bullet.rectangle", title: "Artikelen"),
-    FloatingTab(id: 2, icon: "clock", title: "Later"),
-]
+/// De tabs in de volgorde en met de labels van de gekozen schil. ID's en iconen zijn per
+/// bestemming vast; alleen `InterfaceMode` bepaalt volgorde en titel.
+func appTabs(for mode: InterfaceMode) -> [FloatingTab] {
+    mode.tabOrder.map { id in
+        let icon: String
+        switch id {
+        case AppConfiguration.TabID.vandaag: icon = "newspaper"
+        case AppConfiguration.TabID.artikelen: icon = "list.bullet.rectangle"
+        default: icon = "clock"
+        }
+        return FloatingTab(id: id, icon: icon, title: mode.title(forTab: id))
+    }
+}
 
 // MARK: - Zwevende tab bar
 
@@ -20,12 +28,14 @@ let appTabs: [FloatingTab] = [
 /// Geselecteerde tab krijgt een gevulde pill in de accentkleur + haptische feedback.
 struct FloatingTabBar: View {
     @Binding var selection: Int
+    /// Volgorde en labels van de gekozen schil (`appTabs(for:)`).
+    var tabs: [FloatingTab] = appTabs(for: .klassiek)
     /// Wordt aangeroepen als je op de al geselecteerde tab tikt.
     var onReselect: (Int) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(appTabs) { tab in
+            ForEach(tabs) { tab in
                 tabButton(tab)
             }
         }
@@ -82,6 +92,7 @@ struct FloatingTabBar: View {
 /// De mini-speler van de podcast (#233) staat in dezelfde inset, direct boven de bar.
 struct FloatingTabBarContainer: ViewModifier {
     @Binding var selection: Int
+    var tabs: [FloatingTab]
     var onReselect: (Int) -> Void
     var onOpenNowPlaying: () -> Void
 
@@ -96,7 +107,7 @@ struct FloatingTabBarContainer: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     MiniPlayerView(onOpen: onOpenNowPlaying)
-                    FloatingTabBar(selection: $selection, onReselect: onReselect)
+                    FloatingTabBar(selection: $selection, tabs: tabs, onReselect: onReselect)
                 }
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: playback.showsMiniPlayer)
                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -129,10 +140,12 @@ extension EnvironmentValues {
 
 extension View {
     func floatingTabBar(
-        selection: Binding<Int>, onReselect: @escaping (Int) -> Void = { _ in },
+        selection: Binding<Int>, tabs: [FloatingTab] = appTabs(for: .klassiek),
+        onReselect: @escaping (Int) -> Void = { _ in },
         onOpenNowPlaying: @escaping () -> Void = {}
     ) -> some View {
         modifier(
-            FloatingTabBarContainer(selection: selection, onReselect: onReselect, onOpenNowPlaying: onOpenNowPlaying))
+            FloatingTabBarContainer(
+                selection: selection, tabs: tabs, onReselect: onReselect, onOpenNowPlaying: onOpenNowPlaying))
     }
 }

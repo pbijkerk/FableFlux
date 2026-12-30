@@ -8,6 +8,40 @@ import XCTest
 
 @testable import FableFlux
 
+/// Selectie bevat uitsluitend stabiele sleutels, geen SwiftData-objecten.
+final class LeesregisterSelectionTests: XCTestCase {
+    func testVerplaatsteOfVerdwenenBronValtTerugOpDeMap() {
+        let id = UUID()
+        let feed = UUID()
+        let selection = LeesregisterSelection(group: .folder(id), feedID: feed)
+        XCTAssertEqual(selection.validated(in: [feed: .folder(id)]), selection)
+        XCTAssertEqual(selection.validated(in: [feed: .unfiled]), LeesregisterSelection(group: .folder(id)))
+        XCTAssertEqual(selection.validated(in: [:]), LeesregisterSelection(group: .folder(id)))
+        XCTAssertEqual(
+            LeesregisterSelection(group: .unfiled, feedID: feed).validated(in: [feed: .unfiled]).feedID, feed)
+    }
+
+    func testRegisterNummeringVolgtMapvolgordeEnZetOverigAchteraan() {
+        let eerste = UUID()
+        let tweede = UUID()
+        XCTAssertEqual(
+            LeesregisterGroup.ordered(folders: [tweede, eerste], hasUnfiled: true),
+            [.all, .folder(tweede), .folder(eerste), .unfiled])
+        XCTAssertEqual(LeesregisterGroup.ordered(folders: [eerste], hasUnfiled: false), [.all, .folder(eerste)])
+        XCTAssertEqual(LeesregisterGroup.ordered(folders: [], hasUnfiled: false), [.all])
+    }
+
+    func testHerstelValtTerugBijVerwijderdeMapEnLeegOverig() {
+        let id = UUID()
+        XCTAssertEqual(LeesregisterGroup.restore(id.uuidString, folders: [id], hasUnfiled: false), .folder(id))
+        XCTAssertEqual(LeesregisterGroup.restore(id.uuidString, folders: [], hasUnfiled: true), .all)
+        XCTAssertEqual(LeesregisterGroup.restore("ongeldig", folders: [id], hasUnfiled: false), .all)
+        let overig = LeesregisterGroup.unfiled.storageKey
+        XCTAssertEqual(LeesregisterGroup.restore(overig, folders: [], hasUnfiled: true), .unfiled)
+        XCTAssertEqual(LeesregisterGroup.restore(overig, folders: [], hasUnfiled: false), .all)
+    }
+}
+
 /// Voert het predicaat van de artikelenlijst uit tegen een echte in-memory store (#108).
 ///
 /// Waarom tegen een echte store: een fout in een `#Predicate` blijkt pas als hij draait.
@@ -276,6 +310,19 @@ final class ArticleFilterTests: XCTestCase {
                 "hideRead=\(hideRead)")
             XCTAssertEqual(Set(nieuw), Set(oudeLijst([feeds[1]], hideRead: hideRead)), "hideRead=\(hideRead)")
         }
+    }
+
+    func testVolledigeMapBehoudtArtikelenVoorbijDeCompacteGrens() throws {
+        let (map, _, buiten) = try maakFeedsMetDatums()
+        let ids = map.feeds.map(\.id)
+        let context = container.mainContext
+        let compact = try context.fetch(ArticleFilter.descriptor(hideRead: false, feedIDs: ids, limit: 2))
+        let archief = try context.fetch(ArticleFilter.descriptor(hideRead: false, feedIDs: ids))
+        XCTAssertEqual(compact.map(\.id), archief.prefix(2).map(\.id))
+        XCTAssertEqual(archief.count, 15)
+        XCTAssertTrue(archief.contains { $0.title == "F0-0" })
+        XCTAssertFalse(compact.contains { $0.title == "F0-0" })
+        XCTAssertFalse(archief.contains { $0.feed?.id == buiten.id })
     }
 
     func testMapweergaveGelijkAanOudeLijst() throws {

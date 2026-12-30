@@ -9,9 +9,13 @@ struct FeedItemsView: View {
     @AppStorage(AppConfiguration.UserDefaultsKeys.hideReadArticles) private var hideReadArticles = false
     let feed: Feed
     var refreshService: FeedRefreshService
+    var scrollToTop = 0
+    var onRefreshComplete: (() async -> Void)?
 
     var body: some View {
-        FeedItemsList(feed: feed, refreshService: refreshService, hideRead: hideReadArticles)
+        FeedItemsList(
+            feed: feed, refreshService: refreshService, hideRead: hideReadArticles,
+            scrollToTop: scrollToTop, onRefreshComplete: onRefreshComplete)
     }
 }
 
@@ -23,12 +27,19 @@ private struct FeedItemsList: View {
     @Environment(\.modelContext) private var modelContext
     let feed: Feed
     var refreshService: FeedRefreshService
+    let scrollToTop: Int
+    let onRefreshComplete: (() async -> Void)?
     @Query private var sortedItems: [FeedItem]
 
     @State private var opslagFout: OpslagFoutmelding?
     @State private var geopend: FeedArtikel?
 
-    init(feed: Feed, refreshService: FeedRefreshService, hideRead: Bool) {
+    init(
+        feed: Feed, refreshService: FeedRefreshService, hideRead: Bool, scrollToTop: Int,
+        onRefreshComplete: (() async -> Void)?
+    ) {
+        self.scrollToTop = scrollToTop
+        self.onRefreshComplete = onRefreshComplete
         self.feed = feed
         self.refreshService = refreshService
         _sortedItems = Query(ArticleFilter.descriptor(hideRead: hideRead, feedIDs: [feed.id]))
@@ -37,6 +48,19 @@ private struct FeedItemsList: View {
     private var markerScope: String { ReadingMarkerStore.feedScope(feed.id) }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            list.onChange(of: scrollToTop) {
+                if let first = sortedItems.first { withAnimation { proxy.scrollTo(first.id, anchor: .top) } }
+            }
+        }
+    }
+
+    private func refresh() async {
+        await refreshService.refresh(feed: feed, context: modelContext)
+        await onRefreshComplete?()
+    }
+
+    private var list: some View {
         let dividerIndex = ReadingMarker.dividerIndex(
             dates: sortedItems.map(\.effectiveDate), marker: ReadingMarkerStore.standard.marker(for: markerScope))
         return List {
@@ -104,8 +128,12 @@ private struct FeedItemsList: View {
         .navigationDestination(item: $geopend) { artikel in
             VastgelegdeArtikelPagina(id: artikel.id, items: sortedItems)
         }
-        .refreshable {
-            await refreshService.refresh(feed: feed, context: modelContext)
+        .refreshable { await refresh() }
+        .overlay {
+            if sortedItems.isEmpty {
+                ContentUnavailableView("Geen artikelen in deze feed", systemImage: "newspaper")
+                    .allowsHitTesting(false)
+            }
         }
         .overlay(alignment: .bottom) {
             if let dividerIndex {
@@ -118,9 +146,7 @@ private struct FeedItemsList: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Vernieuwen", systemImage: "arrow.clockwise") {
-                    Task {
-                        await refreshService.refresh(feed: feed, context: modelContext)
-                    }
+                    Task { await refresh() }
                 }
                 .disabled(refreshService.isRefreshing)
             }
